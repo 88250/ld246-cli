@@ -82,19 +82,6 @@ ld246 upload screenshot.png another.png
 - 成功后输出 ID 和链接。附加 `--json` 可获得 `id`、`url` 和 `verified`。Markdown 校验正文，HTML 校验渲染文本和链接。退出码非零时查看错误提示
 - 创建只提交一次。异步入库或审核可能导致暂时无法读取。提交结果未确认时先按返回的 ID 或原帖链接检查，避免重复发送。图片可能已上传成功
 
-## 服务端兼容
-
-完整功能需要链滴 V2 接口支持以下约定。
-
-| 路由 | 用途 |
-| --- | --- |
-| `GET /api/v2/article/{id}?format=markdown&p=1` | 返回 `data.format` 和 Markdown 形式的帖子、回帖及评论。原有 HTML 格式仍可用 |
-| `GET /api/v2/comment/{id}`、`GET /api/v2/comment2/{id}` | 返回 `data.comment` 或 `data.comment2`，包含所属 ID，默认 Markdown，可选 `format=html` |
-| `POST /api/v2/article`、`POST /api/v2/comment`、`POST /api/v2/comment2` | `code=0` 时 `data` 为字符串 ID |
-| `PUT /api/v2/article/{id}`、`PUT /api/v2/comment/{id}`、`PUT /api/v2/comment2/{id}` | 编辑自己的内容，成功后按 ID 回读 |
-
-旧版可读取帖子和回帖，缺少原文时普通查看会标记 HTML，`--raw` 不会把 HTML 网页当成 Markdown。旧版回复请传完整回帖链接。旧接口创建回帖不返回 ID 时，命令会提示结果未确认，此时回帖可能已经发出。楼中楼评论的写入需要新版服务端。
-
 ## 验证
 
 ```sh
