@@ -100,6 +100,6 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "ld246 $GITHUB_REF_NAME" \
+            --verify-tag --title "$GITHUB_REF_NAME" \
             --notes '按操作系统和处理器选择压缩包。Windows 和 Linux 的 x64、Intel Mac 选 amd64，Apple 芯片和其他 ARM64 设备选 arm64。macOS 对应 darwin。解压后运行 `ld246 --version`，使用方法见包内 README.md。' \
             ld246-* SHA256SUMS
