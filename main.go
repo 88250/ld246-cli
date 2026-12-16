@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var version = "dev"
+
 func main() {
 	if err := root(newClient()).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -20,7 +22,7 @@ func main() {
 
 func root(c *client) *cobra.Command {
 	var asJSON bool
-	cmd := &cobra.Command{Use: "ld246", Short: "链滴命令行工具，默认使用 Markdown", SilenceUsage: true, SilenceErrors: true}
+	cmd := &cobra.Command{Use: "ld246", Version: version, Short: "链滴命令行工具，默认使用 Markdown", SilenceUsage: true, SilenceErrors: true}
 	cmd.CompletionOptions.DisableDefaultCmd = true
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "输出精简 JSON")
 	printResult := func(out io.Writer, obj any, line string) error {

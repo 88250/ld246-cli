@@ -2,7 +2,19 @@
 
 链滴命令行工具。默认用 Markdown 读写帖子、回帖和楼中楼评论，支持直接粘贴链滴链接。
 
-## 安装
+## 下载安装
+
+从 [最新版本](https://github.com/88250/ld246-cli/releases/latest) 下载对应的压缩包。直接使用可执行文件无需安装 Go。
+
+| 系统 | x64（amd64） | ARM64 |
+| --- | --- | --- |
+| Windows | [Windows x64](https://github.com/88250/ld246-cli/releases/latest/download/ld246-windows-amd64.zip) | [Windows ARM64](https://github.com/88250/ld246-cli/releases/latest/download/ld246-windows-arm64.zip) |
+| macOS | [Intel Mac](https://github.com/88250/ld246-cli/releases/latest/download/ld246-darwin-amd64.tar.gz) | [Apple 芯片](https://github.com/88250/ld246-cli/releases/latest/download/ld246-darwin-arm64.tar.gz) |
+| Linux | [Linux x64](https://github.com/88250/ld246-cli/releases/latest/download/ld246-linux-amd64.tar.gz) | [Linux ARM64](https://github.com/88250/ld246-cli/releases/latest/download/ld246-linux-arm64.tar.gz) |
+
+解压后将 `ld246.exe`（Windows）或 `ld246`（macOS 和 Linux）放入 PATH 中的目录，打开终端运行 `ld246 --version` 确认安装。可用 [SHA256SUMS](https://github.com/88250/ld246-cli/releases/latest/download/SHA256SUMS) 核对压缩包的 SHA-256 值。
+
+### 从源码编译（可选）
 
 需要 Go 1.25 或更高版本。在项目目录执行，确保目标目录已加入 PATH。
 
@@ -23,6 +35,8 @@ bin="${bin:-$(go env GOPATH)/bin}"
 mkdir -p "$bin"
 go build -o "$bin/ld246" .
 ```
+
+## 登录
 
 通过环境变量 `LD_TOKEN` 提供链滴令牌，不要将令牌写进命令参数、脚本或仓库。Windows 依次读取进程、用户和系统环境变量。
 
@@ -89,3 +103,7 @@ go vet ./...
 ```
 
 测试使用模拟 HTTP 响应，不读取真实令牌，不向链滴发帖。
+
+## 发布
+
+推送形如 `v1.2.3` 的正式版本标签时，[GitHub Actions](https://github.com/88250/ld246-cli/actions/workflows/release.yml) 会先运行测试和静态检查，再构建六个安装包并发布到 GitHub Releases。手动运行工作流可以验证构建并下载产物，不会创建 Release。

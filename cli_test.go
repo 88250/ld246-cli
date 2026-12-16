@@ -49,6 +49,13 @@ func payload(t *testing.T, r *http.Request) map[string]any {
 	return o
 }
 
+func TestVersion(t *testing.T) {
+	out, err := run(&client{}, "", "--version")
+	if err != nil || strings.TrimSpace(out) != "ld246 version "+version {
+		t.Fatal(out, err)
+	}
+}
+
 func TestTargets(t *testing.T) {
 	for _, tt := range []struct {
 		k, url string
