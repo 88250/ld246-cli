@@ -61,7 +61,7 @@ func (c *client) upload(paths []string) ([]imageFile, error) {
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	b, _, err := c.request("POST", "/upload/editor", w.FormDataContentType(), &buf)
+	b, err := c.request("POST", "/upload/editor", w.FormDataContentType(), &buf)
 	if err != nil {
 		return nil, err
 	}

@@ -133,22 +133,11 @@ func (c *client) article(id string, opt viewOptions) (item, error) {
 		if a.OID != id {
 			return item{}, errors.New("返回的帖子 ID 不一致")
 		}
+		if !opt.html && data.Format != "markdown" {
+			return item{}, errors.New("链滴未返回帖子的 Markdown 原文")
+		}
 		if p == opt.page {
 			result = item{ID: id, Title: a.ArticleTitle, Author: a.ArticleAuthorName, Time: a.ArticleCreateTimeStr, Tags: a.ArticleTags, Body: a.ArticleContent, Format: format}
-			if !opt.html && data.Format != "markdown" {
-				// 兼容旧版链滴，原文地址有时会返回 HTML 验证页。
-				result.Format = "html"
-				if !opt.comments {
-					b, typ, err := c.request("GET", "/article/raw/"+id, "", nil)
-					if err == nil && strings.HasPrefix(typ, "text/plain") {
-						result.Body = string(b)
-						result.Format = "markdown"
-					}
-				}
-				if opt.raw && result.Format != "markdown" {
-					return item{}, errors.New("未能获取 Markdown 原文，服务端可能尚未更新")
-				}
-			}
 			if opt.comments {
 				result.Page = p
 				result.Pages = data.Pagination.PaginationPageCount
@@ -186,10 +175,6 @@ func (c *client) read(kind string, t target, opt viewOptions) (item, error) {
 	}
 	err := c.api("GET", kind+"/"+id+"?format="+format, nil, &result)
 	if err != nil {
-		var e *httpError
-		if errors.As(err, &e) && e.status == 404 {
-			return c.legacyRead(kind, t, opt)
-		}
 		return item{}, err
 	}
 	i := result.Comment.item()

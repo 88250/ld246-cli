@@ -116,9 +116,6 @@ func (c *client) write(kind, action string, args []string, w writeOptions, stdin
 			if err != nil {
 				return res, err
 			}
-			if original.Article == "" {
-				return res, errors.New("当前服务端需要完整回帖链接才能定位帖子")
-			}
 			t.article = original.Article
 			replyTo = t.comment
 			req["commentOriginalCommentId"] = replyTo
@@ -132,9 +129,6 @@ func (c *client) write(kind, action string, args []string, w writeOptions, stdin
 			if err != nil {
 				return res, err
 			}
-			if parent.Article == "" || parent.Format == "html" {
-				return res, errors.New("楼中楼评论需要新版链滴接口")
-			}
 			t.article = parent.Article
 			req["commentId"] = t.comment
 		}
@@ -143,9 +137,6 @@ func (c *client) write(kind, action string, args []string, w writeOptions, stdin
 		old, err := c.read(kind, t, viewOptions{})
 		if err != nil {
 			return res, err
-		}
-		if old.Article == "" {
-			return res, errors.New("当前服务端需要完整链接才能编辑")
 		}
 		t.article = old.Article
 		replyTo = old.ReplyTo
@@ -198,7 +189,7 @@ func (c *client) write(kind, action string, args []string, w writeOptions, stdin
 			time.Sleep(c.delay << (n - 1))
 		}
 		var got item
-		got, err = c.read(kind, t, viewOptions{page: 1, html: w.html, raw: true})
+		got, err = c.read(kind, t, viewOptions{page: 1, html: w.html})
 		if err != nil {
 			var apiErr *apiError
 			if errors.As(err, &apiErr) && apiErr.code == 1 {

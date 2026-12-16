@@ -30,15 +30,6 @@ func newClient() *client {
 	return &client{http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, token: strings.TrimSpace(token), delay: 300 * time.Millisecond}
 }
 
-type httpError struct {
-	method, path string
-	status       int
-}
-
-func (e *httpError) Error() string {
-	return fmt.Sprintf("链滴 %s %s 返回 HTTP %d", e.method, e.path, e.status)
-}
-
 type apiError struct {
 	code    int
 	message string
@@ -46,13 +37,13 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("链滴 API 错误 %d %s", e.code, e.message) }
 
-func (c *client) request(method, path, contentType string, body io.Reader) ([]byte, string, error) {
+func (c *client) request(method, path, contentType string, body io.Reader) ([]byte, error) {
 	if c.token == "" {
-		return nil, "", errors.New("请设置 LD_TOKEN 环境变量")
+		return nil, errors.New("请设置 LD_TOKEN 环境变量")
 	}
 	req, err := http.NewRequest(method, origin+path, body)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "SiYuan-Coding-Agent")
 	req.Header.Set("Authorization", "token "+c.token)
@@ -61,17 +52,17 @@ func (c *client) request(method, path, contentType string, body io.Reader) ([]by
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, "", &httpError{method, path, res.StatusCode}
+		return nil, fmt.Errorf("链滴 %s %s 返回 HTTP %d", method, path, res.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if len(b) > maxResponse {
-		return nil, "", errors.New("链滴响应过大")
+		return nil, errors.New("链滴响应过大")
 	}
-	return b, res.Header.Get("Content-Type"), err
+	return b, err
 }
 
 func (c *client) api(method, path string, in, out any) error {
@@ -85,7 +76,7 @@ func (c *client) api(method, path string, in, out any) error {
 		body = bytes.NewReader(b)
 		typ = "application/json; charset=utf-8"
 	}
-	b, _, err := c.request(method, v2+path, typ, body)
+	b, err := c.request(method, v2+path, typ, body)
 	if err != nil {
 		return err
 	}

@@ -263,3 +263,108 @@ func TestNetworkFailure(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestMissingDiscussionStopsAfterOneRequest(t *testing.T) {
+	for _, tc := range []struct{ kind, link, path string }{
+		{"comment", "/article/1/comment/2#comments", "/api/v2/comment/2"},
+		{"comment2", "/article/1/comment/2#comment2-3", "/api/v2/comment2/3"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			calls := 0
+			c := &client{token: "test-secret", http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.Method != "GET" || r.URL.Path != tc.path {
+					t.Fatal(r.Method, r.URL)
+				}
+				return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+			})}}
+			out, err := run(c, "", tc.kind, "view", origin+tc.link, "--raw")
+			if calls != 1 || out != "" || err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+				t.Fatal(calls, out, err)
+			}
+		})
+	}
+}
+
+func TestArticleRequiresMarkdownWhenRequested(t *testing.T) {
+	c := fake(t, func(r *http.Request) string {
+		if r.URL.Path != "/api/v2/article/1" || r.URL.Query().Get("format") != "markdown" {
+			t.Fatal(r.URL)
+		}
+		return `{"code":0,"data":{"article":{"oId":"1","articleContent":"<p>blocked</p>"}}}`
+	})
+	for _, flag := range []string{"--raw", "--comments"} {
+		if out, err := run(c, "", "article", "view", "1", flag); err == nil || out != "" {
+			t.Fatal(flag, out, err)
+		}
+	}
+}
+
+func TestReplyRequiresArticleID(t *testing.T) {
+	c := fake(t, func(r *http.Request) string {
+		if r.Method != "GET" || r.URL.Path != "/api/v2/comment/2" {
+			t.Fatal(r.Method, r.URL)
+		}
+		return `{"code":0,"data":{"comment":{"oId":"2"}}}`
+	})
+	if _, err := run(c, "", "comment", "reply", "2", "-b", "hello"); err == nil {
+		t.Fatal("missing article ID")
+	}
+}
+
+func TestPartialUploadStopsPublication(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a.png")
+	if err := os.WriteFile(file, []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{`{"errFiles":["a.png"],"succMap":{}}`, `{"errFiles":[],"succMap":{"other.png":"https://cdn.example/a"}}`} {
+		c := fake(t, func(r *http.Request) string {
+			if r.URL.Path != "/upload/editor" {
+				t.Fatal(r.URL)
+			}
+			return `{"code":0,"data":` + data + "}"
+		})
+		if _, err := run(c, "", "comment", "create", "1", "--image", file); err == nil {
+			t.Fatal("missing upload accepted")
+		}
+	}
+}
+
+func TestExplicitHTML(t *testing.T) {
+	c := fake(t, func(r *http.Request) string {
+		if r.Method == "POST" {
+			if payload(t, r)["commentContentType"] != "html" {
+				t.Fatal("wrong format")
+			}
+			return `{"code":0,"data":"2"}`
+		}
+		if r.URL.Query().Get("format") != "html" {
+			t.Fatal("wrong read-back format")
+		}
+		return strings.ReplaceAll(parent, "原文", "<p><strong>内容</strong></p>")
+	})
+	if _, err := run(c, "", "comment", "create", "1", "--html", "-b", "<b>内容</b>"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuthAndBadInput(t *testing.T) {
+	c := fake(t, func(r *http.Request) string {
+		if r.URL.Path != "/api/v2/user" {
+			t.Fatal(r.URL)
+		}
+		return `{"code":0,"data":{"user":{"userName":"tester","userEmail":"hidden"}}}`
+	})
+	if out, err := run(c, "", "auth", "status", "--json"); err != nil || strings.TrimSpace(out) != `{"user":"tester"}` {
+		t.Fatal(out, err)
+	}
+	for _, args := range [][]string{{"article", "view", "1", "--page", "0"}, {"article", "view", "1", "--raw", "--comments"}, {"comment", "edit", "2", "-F", "-", "-b", "x"}, {"article", "create", "-b", "x"}, {"comment2", "create", "2", "-b", " "}} {
+		if _, err := run(c, "", args...); err == nil {
+			t.Fatal(args)
+		}
+	}
+	c.token = ""
+	if _, err := run(c, "", "auth", "status"); err == nil {
+		t.Fatal("missing token accepted")
+	}
+}
