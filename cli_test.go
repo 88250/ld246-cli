@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+func fake(t *testing.T, handle func(*http.Request) string) *client {
+	t.Helper()
+	c := &client{token: "test-secret", http: &http.Client{}}
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "ld246.com" {
+			if r.Header.Get("Authorization") != "token test-secret" || r.UserAgent() != "SiYuan-Coding-Agent" {
+				t.Fatal("missing authentication or UA")
+			}
+		} else if r.Header.Get("Authorization") != "" {
+			t.Fatal("token sent to image host")
+		}
+		body := handle(r)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	return c
+}
+func run(c *client, stdin string, args ...string) (string, error) {
+	cmd := root(c)
+	cmd.SetArgs(args)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetIn(strings.NewReader(stdin))
+	err := cmd.Execute()
+	return out.String(), err
+}
+func payload(t *testing.T, r *http.Request) map[string]any {
+	t.Helper()
+	var o map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func TestTargets(t *testing.T) {
+	for _, tt := range []struct {
+		k, url string
+		want   target
+	}{
+		{"article", "123", target{article: "123"}},
+		{"comment", origin + "/article/1/comment/2#comments", target{"1", "2", ""}},
+		{"comment", origin + "/article/1?p=3#2", target{"1", "2", ""}},
+		{"comment2", origin + "/article/1/comment/2#comment2-3", target{"1", "2", "3"}},
+	} {
+		got, err := parseTarget(tt.k, tt.url)
+		if err != nil || got != tt.want {
+			t.Fatal(tt, got, err)
+		}
+	}
+	for _, bad := range []string{"-1", origin + "/article/1", "https://ld246.com.example/article/1#2", origin + "/article/1/comment/2#3", origin + "/article/1/comment/2#comment2-3"} {
+		if _, err := parseTarget("comment", bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+const parent = `{"code":0,"data":{"comment":{"oId":"2","commentOnArticleId":"1","commentContent":"原文"}}}`
+
+func TestReplyOnceAndVerify(t *testing.T) {
+	writes, reads := 0, 0
+	c := fake(t, func(r *http.Request) string {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v2/comment/2":
+			return parent
+		case "POST /api/v2/comment":
+			writes++
+			p := payload(t, r)
+			if p["articleId"] != "1" || p["commentOriginalCommentId"] != "2" || p["commentContentType"] != "markdown" || p["commentContent"] != "**好**\n" {
+				t.Fatal(p)
+			}
+			return `{"code":0,"data":"3"}`
+		case "GET /api/v2/comment/3":
+			reads++
+			if reads < 3 {
+				return `{"code":1}`
+			}
+			return `{"code":0,"data":{"comment":{"oId":"3","commentOnArticleId":"1","commentOriginalCommentId":"2","commentContent":"**好** "}}}`
+		}
+		t.Fatal(r.URL)
+		return ""
+	})
+	out, err := run(c, "\ufeff**好**\r\n", "comment", "reply", origin+"/article/1#2", "-F", "-", "--json")
+	if err != nil || writes != 1 || reads != 3 || !strings.Contains(out, `"verified":true`) || !strings.Contains(out, "/article/1/comment/3#comments") {
+		t.Fatal(out, err, writes, reads)
+	}
+	if _, err = run(c, "", "comment", "reply", origin+"/article/9#2", "-b", "no"); err == nil || writes != 1 {
+		t.Fatal("mismatched target")
+	}
+}
+
+func TestUnknownResultNeverResubmits(t *testing.T) {
+	for _, response := range []string{`{"code":0}`, `{"code":0,"data":"3"}`, `<html>error</html>`, `{"code":-1,"msg":"test-secret"}`} {
+		posts := 0
+		c := fake(t, func(r *http.Request) string {
+			if r.Method == "POST" {
+				posts++
+				return response
+			}
+			return `{"code":1}`
+		})
+		out, err := run(c, "", "comment", "create", "1", "-b", "内容")
+		if err == nil || posts != 1 || strings.Contains(err.Error()+out, "test-secret") {
+			t.Fatal(posts, err)
+		}
+	}
+}
+
+func TestNestedAndEdit(t *testing.T) {
+	for _, kind := range []string{"comment", "comment2"} {
+		writes := 0
+		c := fake(t, func(r *http.Request) string {
+			if r.Method == "PUT" {
+				writes++
+				p := payload(t, r)
+				if p[kind+"Content"] != "新正文" || p[kind+"ContentType"] != "markdown" || p["commentVisible"] != nil || p["commentId"] != nil {
+					t.Fatal(p)
+				}
+				return `{"code":0}`
+			}
+			if kind == "comment" {
+				return strings.ReplaceAll(parent, "原文", "新正文")
+			}
+			return `{"code":0,"data":{"comment2":{"oId":"2","commentOnArticleId":"1","comment2OnCmtId":"8","comment2Content":"新正文"}}}`
+		})
+		out, err := run(c, "", kind, "edit", "2", "-b", "新正文")
+		if err != nil || writes != 1 {
+			t.Fatal(out, err)
+		}
+	}
+	c := fake(t, func(r *http.Request) string {
+		if r.Method == "POST" {
+			p := payload(t, r)
+			if p["commentId"] != "2" || p["comment2ContentType"] != "markdown" {
+				t.Fatal(p)
+			}
+			return `{"code":0,"data":"3"}`
+		}
+		if r.URL.Path == "/api/v2/comment/2" {
+			return parent
+		}
+		return `{"code":0,"data":{"comment2":{"oId":"3","commentOnArticleId":"1","comment2OnCmtId":"2","comment2Content":"一 二 "}}}`
+	})
+	out, err := run(c, "", "comment2", "create", "2", "-b", "一\n二")
+	if err != nil || !strings.Contains(out, "#comment2-3") {
+		t.Fatal(out, err)
+	}
+}
+
+func TestArticle(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "中文.md")
+	if err := os.WriteFile(file, []byte("# 内容"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"create", "edit"} {
+		c := fake(t, func(r *http.Request) string {
+			if r.Method == "GET" {
+				return `{"code":0,"data":{"format":"markdown","article":{"oId":"1","articleTitle":"测试","articleTags":"标签","articleType":1,"articleContent":"# 内容","articleRewardPoint":42}}}`
+			}
+			p := payload(t, r)
+			if p["articleTitle"] != "测试" || p["articleTags"] != "标签" || p["articleContentType"] != "markdown" || p["articleContent"] != "# 内容" {
+				t.Fatal(p)
+			}
+			if action == "edit" && (p["articleType"] != float64(1) || p["articleRewardPoint"] != float64(42)) {
+				t.Fatal(p)
+			}
+			return `{"code":0,"data":"1"}`
+		})
+		args := []string{"article", action, "-F", file}
+		if action == "edit" {
+			args = append(args, "1")
+		} else {
+			args = append(args, "--title", "测试", "--tags", "标签")
+		}
+		out, err := run(c, "", args...)
+		if err != nil || !strings.Contains(out, "/article/1") {
+			t.Fatal(out, err)
+		}
+	}
+}
+
+func TestPageAndFormat(t *testing.T) {
+	c := fake(t, func(r *http.Request) string {
+		q := r.URL.Query()
+		if q.Get("format") == "html" {
+			return `{"code":0,"data":{"article":{"oId":"1","articleContent":"<p>内容</p>"}}}`
+		}
+		return `{"code":0,"data":{"format":"markdown","pagination":{"paginationPageCount":2},"article":{"oId":"1","articleContent":"**内容**","articleComments":[{"oId":"` + q.Get("p") + `","commentContent":"好","commentIP":"omit","commentComment2s":[{"oId":"42","comment2Content":"评论"}]}]}}}`
+	})
+	out, err := run(c, "", "article", "view", "1", "--all", "--json")
+	if err != nil || strings.Contains(out, "omit") || strings.Count(out, "评论") != 2 || !strings.Contains(out, "**内容**") {
+		t.Fatal(out, err)
+	}
+	out, err = run(c, "", "article", "view", "1", "--raw", "--html")
+	if err != nil || out != "<p>内容</p>" {
+		t.Fatal(out, err)
+	}
+}
+
+func TestUpload(t *testing.T) {
+	dir := t.TempDir()
+	png := "\x89PNG\r\n\x1a\n"
+	for _, f := range []string{"a.png", "图.png"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(png), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := 0
+	var content string
+	c := fake(t, func(r *http.Request) string {
+		switch r.URL.Path {
+		case "/upload/editor":
+			if err := r.ParseMultipartForm(1024); err != nil || len(r.MultipartForm.File["file[]"]) != 2 {
+				t.Fatal(err)
+			}
+			return `{"code":0,"data":{"errFiles":[],"succMap":{"图.png":"https://cdn.example/b","a.png":"https://cdn.example/a"}}}`
+		case "/a", "/b":
+			reads++
+			return png
+		case "/api/v2/comment":
+			content = payload(t, r)["commentContent"].(string)
+			return `{"code":0,"data":"3"}`
+		case "/api/v2/comment/3":
+			b, _ := json.Marshal(content)
+			return `{"code":0,"data":{"comment":{"oId":"3","commentOnArticleId":"1","commentContent":` + string(b) + `}}}`
+		}
+		t.Fatal(r.URL)
+		return ""
+	})
+	_, err := run(c, "", "comment", "create", "1", "-b", "截图", "--image", filepath.Join(dir, "a.png"), "--image", filepath.Join(dir, "图.png"))
+	if err != nil || reads != 4 || content != "截图\n\n![a.png](https://cdn.example/a)\n\n![图.png](https://cdn.example/b)" {
+		t.Fatal(content, err, reads)
+	}
+}
+
+func TestNetworkFailure(t *testing.T) {
+	n := 0
+	c := &client{token: "secret", http: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { n++; return nil, errors.New("timeout") })}}
+	if _, err := run(c, "", "comment", "create", "1", "-b", "x"); n != 1 || err == nil || !strings.Contains(err.Error(), "勿重复发送") {
+		t.Fatal(n, err)
+	}
+}

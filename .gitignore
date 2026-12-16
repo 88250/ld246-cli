@@ -1,0 +1,6 @@
+*.exe
+/ld246
+/ld246-cli
+*.test
+coverage.out
+.idea/
