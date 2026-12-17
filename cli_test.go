@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+const origin = "https://ld246.com"
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
@@ -19,8 +21,8 @@ func fake(t *testing.T, handle func(*http.Request) string) *client {
 	t.Helper()
 	c := &client{token: "test-secret", http: &http.Client{}}
 	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == "ld246.com" {
-			if r.Header.Get("Authorization") != "token test-secret" || r.UserAgent() != "SiYuan-Coding-Agent" {
+		if token := map[string]string{"ld246.com": "test-secret", "liuyun.io": "ly-secret"}[r.URL.Host]; token != "" {
+			if r.URL.Scheme != "https" || r.Header.Get("Authorization") != "token "+token || r.UserAgent() != "SiYuan-Coding-Agent" {
 				t.Fatal("missing authentication or UA")
 			}
 		} else if r.Header.Get("Authorization") != "" {
@@ -32,7 +34,13 @@ func fake(t *testing.T, handle func(*http.Request) string) *client {
 	return c
 }
 func run(c *client, stdin string, args ...string) (string, error) {
-	cmd := root(c)
+	return runWithTokens(c, func(key string) string {
+		return map[string]string{"LD_TOKEN": c.token, "LIUYUN_TOKEN": "ly-secret"}[key]
+	}, stdin, args...)
+}
+func runWithTokens(base *client, tokenFor func(string) string, stdin string, args ...string) (string, error) {
+	c := *base
+	cmd := root(&c, tokenFor)
 	cmd.SetArgs(args)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -62,9 +70,9 @@ func TestTargets(t *testing.T) {
 		want   target
 	}{
 		{"article", "123", target{article: "123"}},
-		{"comment", origin + "/article/1/comment/2#comments", target{"1", "2", ""}},
-		{"comment", origin + "/article/1?p=3#2", target{"1", "2", ""}},
-		{"comment2", origin + "/article/1/comment/2#comment2-3", target{"1", "2", "3"}},
+		{"comment", origin + "/article/1/comment/2#comments", target{"1", "2", "", "ld246"}},
+		{"comment", origin + "/article/1?p=3#2", target{"1", "2", "", "ld246"}},
+		{"comment2", origin + "/article/1/comment/2#comment2-3", target{"1", "2", "3", "ld246"}},
 	} {
 		got, err := parseTarget(tt.k, tt.url)
 		if err != nil || got != tt.want {
@@ -221,6 +229,12 @@ func TestPageAndFormat(t *testing.T) {
 }
 
 func TestUpload(t *testing.T) {
+	for host, target := range map[string]string{"ld246.com": "1", "liuyun.io": "https://liuyun.io/article/1"} {
+		t.Run(host, func(t *testing.T) { testUpload(t, host, target) })
+	}
+}
+
+func testUpload(t *testing.T, host, target string) {
 	dir := t.TempDir()
 	png := "\x89PNG\r\n\x1a\n"
 	for _, f := range []string{"a.png", "图.png"} {
@@ -231,6 +245,9 @@ func TestUpload(t *testing.T) {
 	reads := 0
 	var content string
 	c := fake(t, func(r *http.Request) string {
+		if r.URL.Host != host && r.URL.Host != "cdn.example" {
+			t.Fatal(r.URL)
+		}
 		switch r.URL.Path {
 		case "/upload/editor":
 			if err := r.ParseMultipartForm(1024); err != nil || len(r.MultipartForm.File["file[]"]) != 2 {
@@ -250,7 +267,7 @@ func TestUpload(t *testing.T) {
 		t.Fatal(r.URL)
 		return ""
 	})
-	_, err := run(c, "", "comment", "create", "1", "-b", "截图", "--image", filepath.Join(dir, "a.png"), "--image", filepath.Join(dir, "图.png"))
+	_, err := run(c, "", "comment", "create", target, "-b", "截图", "--image", filepath.Join(dir, "a.png"), "--image", filepath.Join(dir, "图.png"))
 	if err != nil || reads != 4 || content != "截图\n\n![a.png](https://cdn.example/a)\n\n![图.png](https://cdn.example/b)" {
 		t.Fatal(content, err, reads)
 	}
@@ -366,5 +383,115 @@ func TestAuthAndBadInput(t *testing.T) {
 	c.token = ""
 	if _, err := run(c, "", "auth", "status"); err == nil {
 		t.Fatal("missing token accepted")
+	}
+}
+
+func TestSiteSelection(t *testing.T) {
+	for _, tc := range []struct {
+		host string
+		args []string
+	}{
+		{"ld246.com", []string{"auth", "status"}},
+		{"liuyun.io", []string{"--site", "liuyun", "auth", "status"}},
+		{"ld246.com", []string{"comment", "view", "2"}},
+		{"liuyun.io", []string{"comment", "view", "2", "--site", "liuyun"}},
+		{"liuyun.io", []string{"comment", "view", "https://liuyun.io/article/1#2"}},
+		{"ld246.com", []string{"comment", "view", "https://ld246.com/article/1#2", "--site", "ld246"}},
+	} {
+		calls := 0
+		c := fake(t, func(r *http.Request) string {
+			calls++
+			if r.URL.Host != tc.host {
+				t.Fatal(tc.args, r.URL)
+			}
+			if r.URL.Path == "/api/v2/user" {
+				return `{"code":0,"data":{"user":{"userName":"tester"}}}`
+			}
+			if r.URL.RequestURI() != "/api/v2/comment/2?format=markdown" {
+				t.Fatal(r.URL)
+			}
+			return parent
+		})
+		if _, err := run(c, "", tc.args...); err != nil || calls != 1 {
+			t.Fatal(tc.args, err, calls)
+		}
+	}
+}
+
+func TestRejectInvalidSiteBeforeCredentials(t *testing.T) {
+	c := fake(t, func(*http.Request) string { t.Fatal("unexpected request"); return "" })
+	for _, args := range [][]string{
+		{"--site", "ld246", "comment", "create", "https://liuyun.io/article/1", "-b", "x"},
+		{"comment", "edit", "https://ld246.com/article/1#2", "-b", "x", "--site", "liuyun"},
+		{"--site", "unknown", "auth", "status"},
+		{"article", "view", "1", "--site="},
+		{"article", "view", "https://liuyun.io.example/article/1"},
+		{"article", "view", "https://liuyun.io@ld246.com/article/1"},
+		{"article", "view", "http://liuyun.io/article/1"},
+		{"article", "view", "https://liuyun.io:8443/article/1"},
+	} {
+		if _, err := runWithTokens(c, func(string) string { t.Fatal("requested token", args); return "" }, "", args...); err == nil {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestMissingTokenDoesNotSwitchSites(t *testing.T) {
+	c := fake(t, func(*http.Request) string { t.Fatal("unexpected request"); return "" })
+	for host, key := range map[string]string{"liuyun.io": "LIUYUN_TOKEN", "ld246.com": "LD_TOKEN"} {
+		_, err := runWithTokens(c, func(name string) string {
+			if name != key {
+				t.Fatal("wrong credential", name)
+			}
+			return ""
+		}, "", "comment", "create", "https://"+host+"/article/1", "-b", "x")
+		if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "提交结果未确认") {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLiuyunWriteAndVerify(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		link string
+	}{
+		{[]string{"--site", "liuyun", "article", "create", "--title", "Title", "--tags", "tag", "-b", "body"}, "/article/1"},
+		{[]string{"comment2", "create", "https://liuyun.io/article/1#2", "-b", "body"}, "/article/1/comment/2#comment2-3"},
+	} {
+		writes := 0
+		c := fake(t, func(r *http.Request) string {
+			if r.URL.Host != "liuyun.io" {
+				t.Fatal(r.URL)
+			}
+			if r.Method == "POST" {
+				writes++
+			}
+			switch r.URL.Path {
+			case "/api/v2/comment/2":
+				return parent
+			case "/api/v2/comment2":
+				return `{"code":0,"data":"3"}`
+			case "/api/v2/comment2/3":
+				return `{"code":0,"data":{"comment2":{"oId":"3","commentOnArticleId":"1","comment2OnCmtId":"2","comment2Content":"body"}}}`
+			case "/api/v2/article":
+				return `{"code":0,"data":"1"}`
+			case "/api/v2/article/1":
+				return `{"code":0,"data":{"format":"markdown","article":{"oId":"1","articleTitle":"Title","articleContent":"body"}}}`
+			}
+			t.Fatal(r.URL)
+			return ""
+		})
+		out, err := run(c, "", tc.args...)
+		if err != nil || writes != 1 || !strings.Contains(out, "https://liuyun.io"+tc.link) {
+			t.Fatal(out, err, writes)
+		}
+	}
+}
+
+func TestLiuyunTokenRedaction(t *testing.T) {
+	c := fake(t, func(*http.Request) string { return `{"code":1,"msg":"invalid ly-secret"}` })
+	if _, err := run(c, "", "auth", "status", "--site", "liuyun"); err == nil || !strings.Contains(err.Error(), "invalid ***") || strings.Contains(err.Error(), "ly-secret") {
+		t.Fatal(err)
 	}
 }

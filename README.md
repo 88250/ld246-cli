@@ -1,6 +1,6 @@
 # ld246
 
-链滴命令行工具。默认用 Markdown 读写帖子、回帖和楼中楼评论，支持直接粘贴链滴链接。
+链滴和流云的命令行工具。默认用 Markdown 读写帖子、回帖和楼中楼评论，支持直接粘贴两站的链接。
 
 ## 下载安装
 
@@ -36,12 +36,20 @@ mkdir -p "$bin"
 go build -o "$bin/ld246" .
 ```
 
-## 登录
+## 选择站点和登录
 
-通过环境变量 `LD_TOKEN` 提供链滴令牌，不要将令牌写进命令参数、脚本或仓库。Windows 依次读取进程、用户和系统环境变量。
+从 v0.2.0 起，完整的 HTTPS 链接会自动选择站点。链接与 `--site` 冲突时，命令会在发送请求前退出。仅提供数字 ID、发新帖、单独上传图片或检查登录状态时默认使用链滴，操作流云请加 `--site liuyun`。
+
+| 站点 | 参数 | 令牌环境变量 |
+| --- | --- | --- |
+| 链滴（ld246.com） | `--site ld246` | `LD_TOKEN` |
+| 流云（liuyun.io） | `--site liuyun` | `LIUYUN_TOKEN` |
+
+只需配置所用站点的令牌。两个站点的令牌独立，缺失时不会尝试另一个站点的令牌。Windows 依次读取进程、用户和系统环境变量。不要将令牌写进命令参数、脚本或仓库。
 
 ```sh
 ld246 auth status
+ld246 --site liuyun auth status
 ld246 --help
 ld246 comment reply --help
 ```
@@ -49,6 +57,8 @@ ld246 comment reply --help
 ## 阅读
 
 ```sh
+ld246 article view "https://liuyun.io/article/1797499518697" --comments
+ld246 --site liuyun article view 1797499518697 --raw
 ld246 article view 1663073488381 --comments
 ld246 article view 1663073488381 --all --json
 ld246 article view 1663073488381 --page 1
@@ -62,9 +72,10 @@ ld246 comment2 view <评论ID>
 
 ## 发表与编辑
 
-以下命令会直接写入链滴。只在确认目标且获得授权后执行，先将尖括号占位符替换为对应的数字 ID 或链接。
+以下命令会直接写入所选站点。只在确认目标且获得授权后执行，先将尖括号占位符替换为对应的数字 ID 或链接。
 
 ```sh
+ld246 --site liuyun article create --title "Title" --tags "SiYuan" -F post.md
 ld246 article create --title "标题" --tags "思源笔记,使用技巧" -F post.md
 ld246 article edit <帖子ID> -F revised.md
 ld246 comment create <帖子ID> -b "回复帖子"
@@ -89,7 +100,7 @@ go test ./...
 go vet ./...
 ```
 
-测试使用模拟 HTTP 响应，不读取真实令牌，不向链滴发帖。
+测试使用模拟 HTTP 响应，不读取真实令牌，不向任何站点发帖。
 
 ## 发布
 

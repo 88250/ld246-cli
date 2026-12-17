@@ -53,24 +53,13 @@ func (w writeOptions) content(stdin io.Reader) (string, error) {
 	return body, nil
 }
 
-func (c *client) write(kind, action string, args []string, w writeOptions, stdin io.Reader) (receipt, error) {
+func (c *client) write(kind, action string, t target, w writeOptions, stdin io.Reader) (receipt, error) {
 	var res receipt
 	body, err := w.content(stdin)
 	if err != nil {
 		return res, err
 	}
 	editing := action == "edit"
-	var t target
-	if len(args) > 0 {
-		input := kind
-		if action == "create" {
-			input = map[string]string{"comment": "article", "comment2": "comment"}[kind]
-		}
-		t, err = parseTarget(input, args[0])
-		if err != nil {
-			return res, err
-		}
-	}
 	req := map[string]any{}
 	path := kind
 	method := "POST"
@@ -197,7 +186,7 @@ func (c *client) write(kind, action string, args []string, w writeOptions, stdin
 			}
 			break
 		}
-		res.URL = got.link()
+		res.URL = got.link(c.site.origin)
 		if got.ReplyTo != replyTo || !matches(got.Body, body, kind, w.html) {
 			err = errors.New("回读正文或回复对象不一致")
 			continue

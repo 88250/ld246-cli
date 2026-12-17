@@ -2,4 +2,4 @@
 
 package main
 
-func savedToken() string { return "" }
+func savedToken(name string) string { return "" }

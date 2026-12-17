@@ -93,7 +93,7 @@ func (c *client) checkImages(files []imageFile) error {
 			return err
 		}
 		req.Header.Set("User-Agent", "SiYuan-Coding-Agent")
-		// 图片请求独立构造，不携带链滴令牌。
+		// 图片请求独立构造，不携带站点令牌。
 		res, err := c.http.Do(req)
 		if err != nil {
 			return fmt.Errorf("无法读取图片 %s", file.Name)

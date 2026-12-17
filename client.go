@@ -12,22 +12,35 @@ import (
 	"time"
 )
 
-const origin = "https://ld246.com"
+type site struct {
+	origin, tokenEnv string
+}
+
+var sites = map[string]site{
+	"ld246":  {"https://ld246.com", "LD_TOKEN"},
+	"liuyun": {"https://liuyun.io", "LIUYUN_TOKEN"},
+}
+
 const v2 = "/api/v2/"
 const maxResponse = 16 << 20
 
 type client struct {
+	site  site
 	http  *http.Client
 	token string
 	delay time.Duration
 }
 
-func newClient() *client {
-	token := os.Getenv("LD_TOKEN")
+func lookupToken(name string) string {
+	token := os.Getenv(name)
 	if token == "" {
-		token = savedToken()
+		token = savedToken(name)
 	}
-	return &client{http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, token: strings.TrimSpace(token), delay: 300 * time.Millisecond}
+	return strings.TrimSpace(token)
+}
+
+func newClient() *client {
+	return &client{http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, delay: 300 * time.Millisecond}
 }
 
 type apiError struct {
@@ -35,13 +48,13 @@ type apiError struct {
 	message string
 }
 
-func (e *apiError) Error() string { return fmt.Sprintf("链滴 API 错误 %d %s", e.code, e.message) }
+func (e *apiError) Error() string { return fmt.Sprintf("API 错误 %d %s", e.code, e.message) }
 
 func (c *client) request(method, path, contentType string, body io.Reader) ([]byte, error) {
 	if c.token == "" {
-		return nil, errors.New("请设置 LD_TOKEN 环境变量")
+		return nil, fmt.Errorf("请设置 %s 环境变量", c.site.tokenEnv)
 	}
-	req, err := http.NewRequest(method, origin+path, body)
+	req, err := http.NewRequest(method, c.site.origin+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +69,11 @@ func (c *client) request(method, path, contentType string, body io.Reader) ([]by
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("链滴 %s %s 返回 HTTP %d", method, path, res.StatusCode)
+		return nil, fmt.Errorf("%s %s %s 返回 HTTP %d", c.site.origin, method, path, res.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if len(b) > maxResponse {
-		return nil, errors.New("链滴响应过大")
+		return nil, errors.New("API 响应过大")
 	}
 	return b, err
 }
@@ -90,17 +103,17 @@ func (c *client) decode(b []byte, out any) error {
 		Data json.RawMessage
 	}
 	if json.Unmarshal(b, &env) != nil || env.Code == nil {
-		return errors.New("链滴未返回有效的 API JSON 数据，请检查登录状态或网络")
+		return errors.New("站点未返回有效的 API JSON 数据，请检查登录状态或网络")
 	}
 	if *env.Code != 0 {
 		return &apiError{*env.Code, strings.ReplaceAll(env.Msg, c.token, "***")}
 	}
 	if out != nil {
 		if len(env.Data) == 0 || string(env.Data) == "null" {
-			return errors.New("链滴响应缺少 data")
+			return errors.New("API 响应缺少 data")
 		}
 		if err := json.Unmarshal(env.Data, out); err != nil {
-			return fmt.Errorf("链滴数据格式不匹配 %w", err)
+			return fmt.Errorf("API 数据格式不匹配 %w", err)
 		}
 	}
 	return nil

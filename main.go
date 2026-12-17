@@ -14,17 +14,50 @@ import (
 var version = "dev"
 
 func main() {
-	if err := root(newClient()).Execute(); err != nil {
+	if err := root(newClient(), lookupToken).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func root(c *client) *cobra.Command {
+func root(c *client, tokenFor func(string) string) *cobra.Command {
 	var asJSON bool
-	cmd := &cobra.Command{Use: "ld246", Version: version, Short: "链滴命令行工具，默认使用 Markdown", SilenceUsage: true, SilenceErrors: true}
+	cmd := &cobra.Command{Use: "ld246", Version: version, Short: "链滴和流云命令行工具，默认使用 Markdown", SilenceUsage: true, SilenceErrors: true}
 	cmd.CompletionOptions.DisableDefaultCmd = true
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "输出精简 JSON")
+	var siteName string
+	var t target
+	cmd.PersistentFlags().StringVar(&siteName, "site", "ld246", "站点 ld246 或 liuyun，完整链接自动识别")
+	// 在读取令牌、上传图片或提交前，先用目标链接确定唯一站点。
+	prepare := func(kind string) func(*cobra.Command, []string) error {
+		return func(cmd *cobra.Command, args []string) error {
+			t = target{}
+			if kind != "" {
+				var err error
+				t, err = parseTarget(kind, args[0])
+				if err != nil {
+					return err
+				}
+			}
+			name := siteName
+			if t.site != "" {
+				if cmd.Flags().Changed("site") && name != t.site {
+					return errors.New("--site 与链接站点不一致")
+				}
+				name = t.site
+			}
+			selected, ok := sites[name]
+			if !ok {
+				return errors.New("--site 仅支持 ld246 或 liuyun")
+			}
+			c.site = selected
+			c.token = tokenFor(selected.tokenEnv)
+			if c.token == "" {
+				return fmt.Errorf("请设置 %s 环境变量", selected.tokenEnv)
+			}
+			return nil
+		}
+	}
 	printResult := func(out io.Writer, obj any, line string) error {
 		if asJSON {
 			enc := json.NewEncoder(out)
@@ -35,15 +68,15 @@ func root(c *client) *cobra.Command {
 		return err
 	}
 	auth := &cobra.Command{Use: "auth", Short: "登录信息"}
-	auth.AddCommand(&cobra.Command{Use: "status", Args: cobra.NoArgs, Short: "检查 LD_TOKEN 和当前账号", RunE: func(cmd *cobra.Command, args []string) error {
+	auth.AddCommand(&cobra.Command{Use: "status", Args: cobra.NoArgs, PreRunE: prepare(""), Short: "检查所选站点的令牌和当前账号", RunE: func(cmd *cobra.Command, args []string) error {
 		name, err := c.user()
 		if err != nil {
 			return err
 		}
-		return printResult(cmd.OutOrStdout(), map[string]string{"user": name}, "已登录 @"+name)
+		return printResult(cmd.OutOrStdout(), map[string]string{"user": name}, c.site.origin+" 已登录 @"+name)
 	}})
 	cmd.AddCommand(auth)
-	cmd.AddCommand(&cobra.Command{Use: "upload FILE...", Short: "上传并检查图片", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd.AddCommand(&cobra.Command{Use: "upload FILE...", Short: "上传并检查图片", Args: cobra.MinimumNArgs(1), PreRunE: prepare(""), RunE: func(cmd *cobra.Command, args []string) error {
 		images, err := c.upload(args)
 		if err != nil {
 			return err
@@ -54,11 +87,11 @@ func root(c *client) *cobra.Command {
 		}
 		return printResult(cmd.OutOrStdout(), images, strings.Join(lines, "\n"))
 	}})
-	for _, k := range []struct{ kind, name, parent string }{{"article", "帖子", ""}, {"comment", "回帖", "ARTICLE"}, {"comment2", "楼中楼评论", "COMMENT"}} {
+	for _, k := range []struct{ kind, name, parent string }{{"article", "帖子", ""}, {"comment", "回帖", "article"}, {"comment2", "楼中楼评论", "comment"}} {
 		group := &cobra.Command{Use: k.kind, Short: k.name}
 		cmd.AddCommand(group)
 		var opt viewOptions
-		view := &cobra.Command{Use: "view ID|URL", Short: "查看" + k.name, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		view := &cobra.Command{Use: "view ID|URL", Short: "查看" + k.name, Args: cobra.ExactArgs(1), PreRunE: prepare(k.kind), RunE: func(cmd *cobra.Command, args []string) error {
 			if opt.page < 1 {
 				return errors.New("页码必须为正整数")
 			}
@@ -68,10 +101,6 @@ func root(c *client) *cobra.Command {
 			opt.comments = opt.comments || opt.all || cmd.Flags().Changed("page")
 			if opt.raw && opt.comments {
 				return errors.New("--raw 仅输出单篇正文")
-			}
-			t, err := parseTarget(k.kind, args[0])
-			if err != nil {
-				return err
 			}
 			i, err := c.read(k.kind, t, opt)
 			if err != nil {
@@ -98,20 +127,22 @@ func root(c *client) *cobra.Command {
 				continue
 			}
 			var w writeOptions
+			input := k.kind
 			use := action + " ID|URL"
 			if action == "create" {
-				use = strings.TrimSpace(action + " " + k.parent)
+				input = k.parent
+				use = strings.TrimSpace(action + " " + strings.ToUpper(k.parent))
 				if k.parent != "" {
 					use += "_ID|URL"
 				}
 			}
 			count := 1
-			if use == "create" {
+			if input == "" {
 				count = 0
 			}
 			desc := map[string]string{"create": "发表", "edit": "编辑自己的", "reply": "回复指定"}[action]
-			sub := &cobra.Command{Use: use, Short: desc + k.name, Args: cobra.ExactArgs(count), RunE: func(cmd *cobra.Command, args []string) error {
-				res, err := c.write(k.kind, action, args, w, cmd.InOrStdin())
+			sub := &cobra.Command{Use: use, Short: desc + k.name, Args: cobra.ExactArgs(count), PreRunE: prepare(input), RunE: func(cmd *cobra.Command, args []string) error {
+				res, err := c.write(k.kind, action, t, w, cmd.InOrStdin())
 				if err != nil {
 					return err
 				}

@@ -11,7 +11,7 @@ import (
 var digits = regexp.MustCompile(`^[0-9]+$`)
 var pathRE = regexp.MustCompile(`^/article/([0-9]+)(?:/comment/([0-9]+))?/?$`)
 
-type target struct{ article, comment, child string }
+type target struct{ article, comment, child, site string }
 
 func parseTarget(kind, s string) (target, error) {
 	var t target
@@ -27,12 +27,20 @@ func parseTarget(kind, s string) (target, error) {
 		return t, nil
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.Host != "ld246.com" || u.User != nil {
-		return t, errors.New("请输入数字 ID 或 https://ld246.com 的完整链接")
+	if err == nil && u.Scheme == "https" && u.User == nil {
+		for name, site := range sites {
+			if site.origin == "https://"+u.Host {
+				t.site = name
+				break
+			}
+		}
+	}
+	if t.site == "" {
+		return t, errors.New("请输入数字 ID 或 https://ld246.com、https://liuyun.io 的完整链接")
 	}
 	match := pathRE.FindStringSubmatch(u.Path)
 	if match == nil {
-		return t, errors.New("无法识别链滴链接")
+		return t, errors.New("无法识别帖子链接")
 	}
 	t.article, t.comment = match[1], match[2]
 	if digits.MatchString(u.Fragment) {
@@ -70,7 +78,7 @@ type item struct {
 	Children []item `json:"comments,omitempty"`
 }
 
-func (i item) link() string {
+func (i item) link(origin string) string {
 	if i.Article == "" {
 		return origin + "/article/" + i.ID
 	}
@@ -134,7 +142,7 @@ func (c *client) article(id string, opt viewOptions) (item, error) {
 			return item{}, errors.New("返回的帖子 ID 不一致")
 		}
 		if !opt.html && data.Format != "markdown" {
-			return item{}, errors.New("链滴未返回帖子的 Markdown 原文")
+			return item{}, errors.New("站点未返回帖子的 Markdown 原文")
 		}
 		if p == opt.page {
 			result = item{ID: id, Title: a.ArticleTitle, Author: a.ArticleAuthorName, Time: a.ArticleCreateTimeStr, Tags: a.ArticleTags, Body: a.ArticleContent, Format: format}
