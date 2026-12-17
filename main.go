@@ -28,7 +28,7 @@ func root(c *client, tokenFor func(string) string) *cobra.Command {
 	var siteName string
 	var t target
 	cmd.PersistentFlags().StringVar(&siteName, "site", "ld246", "站点 ld246 或 liuyun，完整链接自动识别")
-	// 在读取令牌、上传图片或提交前，先用目标链接确定唯一站点。
+	// 在读取令牌、上传附件或提交前，先用目标链接确定唯一站点。
 	prepare := func(kind string) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error {
 			t = target{}
@@ -76,17 +76,30 @@ func root(c *client, tokenFor func(string) string) *cobra.Command {
 		return printResult(cmd.OutOrStdout(), map[string]string{"user": name}, c.site.origin+" 已登录 @"+name)
 	}})
 	cmd.AddCommand(auth)
-	cmd.AddCommand(&cobra.Command{Use: "upload FILE...", Short: "上传并检查图片", Args: cobra.MinimumNArgs(1), PreRunE: prepare(""), RunE: func(cmd *cobra.Command, args []string) error {
-		images, err := c.upload(args)
+	var uploadFiles []string
+	upload := &cobra.Command{Use: "upload [IMAGE...] [--file FILE]", Short: "上传并检查图片和文件", PreRunE: prepare(""), RunE: func(cmd *cobra.Command, args []string) error {
+		var inputs []attachment
+		for _, path := range args {
+			inputs = append(inputs, attachment{path: path, image: true})
+		}
+		for _, path := range uploadFiles {
+			inputs = append(inputs, attachment{path: path})
+		}
+		if len(inputs) == 0 {
+			return errors.New("请提供图片路径或使用 --file 指定文件")
+		}
+		files, err := c.upload(inputs)
 		if err != nil {
 			return err
 		}
 		lines := []string{}
-		for _, img := range images {
-			lines = append(lines, img.markdown())
+		for _, file := range files {
+			lines = append(lines, file.markdown())
 		}
-		return printResult(cmd.OutOrStdout(), images, strings.Join(lines, "\n"))
-	}})
+		return printResult(cmd.OutOrStdout(), files, strings.Join(lines, "\n"))
+	}}
+	upload.Flags().StringArrayVar(&uploadFiles, "file", nil, "上传文件并生成下载链接，可重复")
+	cmd.AddCommand(upload)
 	for _, k := range []struct{ kind, name, parent string }{{"article", "帖子", ""}, {"comment", "回帖", "article"}, {"comment2", "楼中楼评论", "comment"}} {
 		group := &cobra.Command{Use: k.kind, Short: k.name}
 		cmd.AddCommand(group)
@@ -154,7 +167,15 @@ func root(c *client, tokenFor func(string) string) *cobra.Command {
 			f.BoolVar(&w.html, "html", false, "输入为 HTML，默认使用 Markdown")
 			sub.MarkFlagsMutuallyExclusive("body", "body-file")
 			if k.kind != "comment2" {
-				f.StringArrayVar(&w.images, "image", nil, "附加本地图片，可重复")
+				f.Func("image", "插入本地图片 `FILE`，可重复", func(path string) error {
+					w.attachments = append(w.attachments, attachment{path: path, image: true})
+					return nil
+				})
+				f.Func("file", "附加本地文件 `FILE` 的下载链接，可重复", func(path string) error {
+					w.attachments = append(w.attachments, attachment{path: path})
+					return nil
+				})
+				sub.MarkFlagsMutuallyExclusive("html", "file")
 				sub.MarkFlagsMutuallyExclusive("html", "image")
 			}
 			if k.kind == "article" {

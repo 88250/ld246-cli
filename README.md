@@ -38,7 +38,7 @@ go build -o "$bin/ld246" .
 
 ## 选择站点和登录
 
-从 v0.2.0 起，完整的 HTTPS 链接会自动选择站点。链接与 `--site` 冲突时，命令会在发送请求前退出。仅提供数字 ID、发新帖、单独上传图片或检查登录状态时默认使用链滴，操作流云请加 `--site liuyun`。
+从 v0.2.0 起，完整的 HTTPS 链接会自动选择站点。链接与 `--site` 冲突时，命令会在发送请求前退出。仅提供数字 ID、发新帖、单独上传附件或检查登录状态时默认使用链滴，操作流云请加 `--site liuyun`。
 
 | 站点 | 参数 | 令牌环境变量 |
 | --- | --- | --- |
@@ -79,19 +79,22 @@ ld246 --site liuyun article create --title "Title" --tags "SiYuan" -F post.md
 ld246 article create --title "标题" --tags "思源笔记,使用技巧" -F post.md
 ld246 article edit <帖子ID> -F revised.md
 ld246 comment create <帖子ID> -b "回复帖子"
-ld246 comment reply <回帖ID> -F reply.md --image screenshot.png
+ld246 comment reply <回帖ID> -F reply.md --image screenshot.png --file demo.zip
 ld246 comment edit <回帖ID> -F revised.md
 ld246 comment2 create <回帖ID> -b "在这条回帖下评论"
 ld246 comment2 edit <评论ID> -b "修改评论"
 ld246 upload screenshot.png another.png
+ld246 --site liuyun upload --file demo.zip --file logs.7z
 ```
 
 - `comment reply` 生成一条引用目标回帖的新回帖。`comment2 create` 生成回帖下的楼中楼评论，服务端将换行转为空格，支持的排版有限
 - `-b` 传入正文，`-F` 读取 UTF-8 文件，`-F -` 读取标准输入。只有显式加 `--html` 时才以 HTML 提交
-- 发帖、回帖及相应编辑命令可以重复指定 `--image`。图片按参数顺序附在 Markdown 正文后。上传前检查文件名和格式，单张最多 32 MiB，总计最多 64 MiB。上传后和发表后各检查一次图片，不向图片地址发送令牌
+- 发帖、回帖、回复及相应编辑命令支持 `--image FILE` 插入图片和 `--file FILE` 添加下载链接。两者可重复、混用，按参数顺序追加到 Markdown 正文末尾。楼中楼和 `--html` 不支持附件
+- 单独上传用 `ld246 upload 图片路径` 或 `ld246 upload --file 文件路径`，返回 Markdown，不发帖。CLI 限制单个附件最多 32 MiB，单次合计最多 64 MiB。站点还会限制大小和扩展名，建议把日志等文件打包为 ZIP
+- 上传后和发表后都会检查图片格式和文件的 SHA-256，下载附件时不发送站点令牌。仅上传可以公开分享的内容
 - 编辑会替换整个正文。帖子未指定标题、标签时沿用原值，已关闭回帖的帖子暂不支持编辑。编辑回帖保留原可见性
 - 成功后输出 ID 和链接。附加 `--json` 可获得 `id`、`url` 和 `verified`。Markdown 校验正文，HTML 校验渲染文本和链接。退出码非零时查看错误提示
-- 创建只提交一次。异步入库或审核可能导致暂时无法读取。提交结果未确认时先按返回的 ID 或原帖链接检查，避免重复发送。图片可能已上传成功
+- 创建只提交一次。异步入库或审核可能导致暂时无法读取。提交结果未确认时先按返回的 ID 或原帖链接检查，避免重复发送。附件可能已上传成功
 
 ## 验证
 

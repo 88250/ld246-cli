@@ -15,7 +15,7 @@ import (
 type writeOptions struct {
 	body, file, title, tags string
 	html                    bool
-	images                  []string
+	attachments             []attachment
 }
 type receipt struct {
 	ID       string `json:"id"`
@@ -47,8 +47,8 @@ func (w writeOptions) content(stdin io.Reader) (string, error) {
 		return "", errors.New("请使用 UTF-8 正文")
 	}
 	body = strings.ReplaceAll(strings.TrimPrefix(body, "\uFEFF"), "\r\n", "\n")
-	if strings.TrimSpace(body) == "" && len(w.images) == 0 {
-		return "", errors.New("请用 -b、-F 或 --image 提供内容")
+	if strings.TrimSpace(body) == "" && len(w.attachments) == 0 {
+		return "", errors.New("请用 -b、-F、--image 或 --file 提供内容")
 	}
 	return body, nil
 }
@@ -133,14 +133,14 @@ func (c *client) write(kind, action string, t target, w writeOptions, stdin io.R
 			t.comment = old.Parent
 		}
 	}
-	var images []imageFile
-	if len(w.images) > 0 {
-		images, err = c.upload(w.images)
+	var files []uploadedFile
+	if len(w.attachments) > 0 {
+		files, err = c.upload(w.attachments)
 		if err != nil {
 			return res, err
 		}
-		for _, img := range images {
-			body = strings.TrimRight(body, "\n") + "\n\n" + img.markdown()
+		for _, file := range files {
+			body = strings.TrimRight(body, "\n") + "\n\n" + file.markdown()
 		}
 		body = strings.TrimLeft(body, "\n")
 	}
@@ -195,7 +195,7 @@ func (c *client) write(kind, action string, t target, w writeOptions, stdin io.R
 			err = errors.New("回读标题不一致")
 			break
 		}
-		err = c.checkImages(images)
+		err = c.checkFiles(files)
 		if err == nil {
 			res.Verified = true
 			return res, nil
