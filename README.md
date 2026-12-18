@@ -70,6 +70,18 @@ ld246 comment2 view <评论ID>
 
 `--raw` 只输出正文，`--html` 选择 HTML，`--json` 输出精简的结构化数据。`--comments` 包含第一页讨论，`--page` 指定页码，`--all` 读取全部讨论。单条链接会校验 ID 和所属关系，含有 `#` 或 `?` 的链接建议加引号。
 
+## 下载附件
+
+```sh
+ld246 download "https://b3logfile.com/file/2022/10/1-6DQtjEu.gif" -o demo.gif
+ld246 article view "https://ld246.com/article/1663073488381" --all --download-dir ./attachments
+```
+
+- `download URL` 直接保存单个附件，无需登录。省略 `-o` 时使用链接中的文件名，保存在当前目录。`--json` 返回 `path` 和 `bytes`
+- `article view`、`comment view` 和 `comment2 view` 加 `--download-dir DIR` 可保存本次读取的附件。帖子默认只下载正文附件，加 `--all` 包含所有可见回帖和楼中楼，也可用 `--page N` 指定讨论页。`--json` 有下载结果时包含 `downloads`，普通输出将保存路径写入标准错误，方便单独重定向正文
+- 只下载两站的 HTTPS 附件，不携带令牌，不跟随重定向。批量下载跳过外站链接和代码示例，相同链接只下载一次。重名文件自动加 `-1`、`-2` 等后缀，不覆盖已有文件
+- 每个文件最多 64 MiB，每批最多 100 个、合计 512 MiB。下载失败时停止，保留此前已保存的文件
+
 ## 发表与编辑
 
 以下命令会直接写入所选站点。只在确认目标且获得授权后执行，先将尖括号占位符替换为对应的数字 ID 或链接。

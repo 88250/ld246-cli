@@ -63,19 +63,20 @@ func parseTarget(kind, s string) (target, error) {
 }
 
 type item struct {
-	ID       string `json:"id"`
-	Article  string `json:"articleId,omitempty"`
-	Parent   string `json:"commentId,omitempty"`
-	ReplyTo  string `json:"replyTo,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Tags     string `json:"tags,omitempty"`
-	Author   string `json:"author,omitempty"`
-	Time     string `json:"time,omitempty"`
-	Format   string `json:"format,omitempty"`
-	Body     string `json:"body"`
-	Page     int    `json:"page,omitempty"`
-	Pages    int    `json:"pages,omitempty"`
-	Children []item `json:"comments,omitempty"`
+	Downloads []downloadResult `json:"downloads,omitempty"`
+	ID        string           `json:"id"`
+	Article   string           `json:"articleId,omitempty"`
+	Parent    string           `json:"commentId,omitempty"`
+	ReplyTo   string           `json:"replyTo,omitempty"`
+	Title     string           `json:"title,omitempty"`
+	Tags      string           `json:"tags,omitempty"`
+	Author    string           `json:"author,omitempty"`
+	Time      string           `json:"time,omitempty"`
+	Format    string           `json:"format,omitempty"`
+	Body      string           `json:"body"`
+	Page      int              `json:"page,omitempty"`
+	Pages     int              `json:"pages,omitempty"`
+	Children  []item           `json:"comments,omitempty"`
 }
 
 func (i item) link(origin string) string {

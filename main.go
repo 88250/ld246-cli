@@ -76,6 +76,27 @@ func root(c *client, tokenFor func(string) string) *cobra.Command {
 		return printResult(cmd.OutOrStdout(), map[string]string{"user": name}, c.site.origin+" 已登录 @"+name)
 	}})
 	cmd.AddCommand(auth)
+	var output string
+	download := &cobra.Command{Use: "download URL", Short: "下载链滴或流云附件，不覆盖已有文件", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		u, site := attachmentURL(args[0])
+		if u == nil {
+			return errors.New("请提供链滴或流云的 HTTPS 附件链接")
+		}
+		if cmd.Flags().Changed("site") && siteName != site {
+			return errors.New("--site 与附件站点不一致")
+		}
+		dest := output
+		if dest == "" {
+			dest = downloadName(u)
+		}
+		file, err := c.download(u, dest, maxDownload)
+		if err != nil {
+			return err
+		}
+		return printResult(cmd.OutOrStdout(), file, file.Path)
+	}}
+	download.Flags().StringVarP(&output, "output", "o", "", "保存路径，默认使用链接中的文件名")
+	cmd.AddCommand(download)
 	var uploadFiles []string
 	upload := &cobra.Command{Use: "upload [IMAGE...] [--file FILE]", Short: "上传并检查图片和文件", PreRunE: prepare(""), RunE: func(cmd *cobra.Command, args []string) error {
 		var inputs []attachment
@@ -104,6 +125,7 @@ func root(c *client, tokenFor func(string) string) *cobra.Command {
 		group := &cobra.Command{Use: k.kind, Short: k.name}
 		cmd.AddCommand(group)
 		var opt viewOptions
+		var downloadDir string
 		view := &cobra.Command{Use: "view ID|URL", Short: "查看" + k.name, Args: cobra.ExactArgs(1), PreRunE: prepare(k.kind), RunE: func(cmd *cobra.Command, args []string) error {
 			if opt.page < 1 {
 				return errors.New("页码必须为正整数")
@@ -119,12 +141,25 @@ func root(c *client, tokenFor func(string) string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if downloadDir != "" {
+				i.Downloads, err = c.downloadAll(i, opt.html, downloadDir)
+				if err != nil {
+					return err
+				}
+				if !asJSON {
+					fmt.Fprintf(cmd.ErrOrStderr(), "已下载 %d 个附件\n", len(i.Downloads))
+					for _, file := range i.Downloads {
+						fmt.Fprintln(cmd.ErrOrStderr(), file.Path)
+					}
+				}
+			}
 			if opt.raw {
 				_, err = io.WriteString(cmd.OutOrStdout(), i.Body)
 				return err
 			}
 			return printResult(cmd.OutOrStdout(), i, i.text(""))
 		}}
+		view.Flags().StringVar(&downloadDir, "download-dir", "", "保存正文及已读取讨论中的附件")
 		view.Flags().BoolVar(&opt.html, "html", false, "读取 HTML，默认读取 Markdown")
 		view.Flags().BoolVar(&opt.raw, "raw", false, "仅输出正文")
 		opt.page = 1
